@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Login | Air Quality Portal</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+
+<body class="bg-gradient-to-r from-sky-400 to-blue-500 min-h-screen flex items-center justify-center">
+  <div class="bg-white/90 p-8 rounded-3xl shadow-lg w-full max-w-md text-center">
+    <h1 class="text-3xl font-bold text-blue-700 mb-6">Welcome Back</h1>
+
+    <input id="email" type="email" placeholder="Email"
+      class="w-full mb-3 px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-400 outline-none">
+    <input id="password" type="password" placeholder="Password"
+      class="w-full mb-5 px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-400 outline-none">
+
+    <button id="loginBtn"
+      class="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 rounded-xl transition-all">Login</button>
+
+    <p class="text-gray-600 mt-4">
+      Don’t have an account?
+      <a href="register.html" class="text-blue-700 hover:underline font-semibold">Register</a>
+    </p>
+
+    <p id="msg" class="mt-4 text-sm font-medium"></p>
+  </div>
+
+  <script>
+    const api = "http://127.0.0.1:5000";
+
+    document.getElementById("loginBtn").addEventListener("click", async () => {
+      const email = document.getElementById("email").value.trim();
+      const password = document.getElementById("password").value.trim();
+      const msg = document.getElementById("msg");
+
+      if (!email || !password) {
+        msg.textContent = "⚠️ Both fields are required.";
+        msg.style.color = "red";
+        return;
+      }
+
+      try {
+        const res = await fetch(api + "/api/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email, password }),
+          credentials: "include"
+        });
+        const data = await res.json();
+
+        if (res.ok) {
+          msg.textContent = "✅ Login successful! Redirecting...";
+          msg.style.color = "green";
+          // 🧩 Wait until session is ready before redirect
+          setTimeout(async () => {
+  // Try multiple times until the session cookie becomes active
+  for (let i = 0; i < 5; i++) {
+    const check = await fetch(api + "/api/history", { credentials: "include" });
+    if (check.status === 200) {
+      window.location.href = "index.html";
+      return;
+    }
+    await new Promise(r => setTimeout(r, 400)); // wait 0.4s before retry
+  }
+  msg.textContent = "⚠️ Session not active yet. Please log in again.";
+}, 1000);
+        } else {
+          msg.textContent = "❌ " + (data.error || "Login failed.");
+          msg.style.color = "red";
+        }
+      } catch (err) {
+        msg.textContent = "⚠️ Server not responding.";
+        msg.style.color = "red";
+      }
+    });
+  </script>
+</body>
+</html>

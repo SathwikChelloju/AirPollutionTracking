@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>🌍 Air Quality Dashboard</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Leaflet -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <style>
+    body {
+      background: linear-gradient(135deg, #a5b4fc, #93c5fd, #bae6fd);
+      background-size: 200% 200%;
+      animation: gradientMove 10s ease infinite;
+    }
+    @keyframes gradientMove {
+      0% { background-position: 0% 50%; }
+      50% { background-position: 100% 50%; }
+      100% { background-position: 0% 50%; }
+    }
+    .glass {
+      background: rgba(255, 255, 255, 0.25);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.35);
+      box-shadow: 0 4px 25px rgba(0, 0, 0, 0.12);
+    }
+    #map {
+      height: 280px;
+      border-radius: 20px;
+      box-shadow: 0 0 12px rgba(0,0,0,0.2);
+    }
+  </style>
+</head>
+
+<body class="min-h-screen flex flex-col items-center py-10 font-sans">
+
+  <h1 class="text-4xl font-extrabold text-white drop-shadow-lg mb-10">
+    🌍 Air Quality Dashboard
+  </h1>
+
+  <!-- Search -->
+  <div class="glass w-[90%] max-w-2xl p-8 rounded-3xl text-center">
+    <div class="flex flex-col sm:flex-row gap-3">
+      <input id="city" placeholder="Enter city name (e.g. Mumbai)"
+        class="w-full px-5 py-3 rounded-2xl border-none shadow-sm text-lg outline-none focus:ring-2 focus:ring-indigo-400" />
+      <button id="search"
+        class="bg-indigo-600 hover:bg-indigo-800 text-white px-8 py-3 rounded-2xl font-semibold">
+        Search
+      </button>
+    </div>
+    <p id="status" class="mt-3 text-white italic"></p>
+  </div>
+
+  <!-- Result -->
+  <div id="result" class="glass w-[90%] max-w-4xl mt-8 p-8 rounded-3xl hidden">
+    <div class="grid md:grid-cols-2 gap-6">
+      <!-- AQI CARD -->
+      <div>
+        <div id="aqiCard" class="p-6 rounded-3xl text-white text-center font-bold text-xl shadow-md"></div>
+
+        <div class="glass mt-4 p-4 rounded-3xl text-gray-900">
+          <h3 class="text-lg font-bold text-indigo-700">💡 Health Advice</h3>
+          <p id="advice" class="mt-1"></p>
+        </div>
+      </div>
+
+      <!-- MAP -->
+      <div id="mapContainer" class="hidden">
+        <h3 class="text-xl font-bold text-indigo-700 mb-1">🗺️ City Location</h3>
+        <div id="map"></div>
+      </div>
+    </div>
+
+    <!-- Pollutants -->
+    <h3 class="text-xl font-bold text-indigo-700 mt-6 mb-2">🧪 Pollutants</h3>
+    <div id="pollutants" class="grid grid-cols-2 md:grid-cols-3 gap-3 text-gray-900"></div>
+  </div>
+
+  <!-- History -->
+  <div class="glass mt-10 w-[90%] max-w-2xl p-6 rounded-3xl">
+    <h2 class="text-2xl font-bold text-indigo-700 mb-4">🕓 Search History</h2>
+    <ul id="historyList" class="space-y-3"></ul>
+  </div>
+
+  <button id="logout"
+    class="mt-6 bg-red-500 hover:bg-red-600 text-white px-6 py-2 rounded-xl shadow-md">
+    Logout
+  </button>
+
+  <script>
+    const api = "http://127.0.0.1:5000";
+    let map, marker;
+
+    // -------------------------
+    // LOGIN PROTECTOR
+    // -------------------------
+    async function checkLogin() {
+      let res = await fetch(api + "/api/history", { credentials: "include" });
+      if (res.status === 401) {
+        window.location.href = "login.html";
+      } else {
+        fetchHistory();
+      }
+    }
+
+    // -------------------------
+    // FETCH HISTORY
+    // -------------------------
+    async function fetchHistory() {
+      const res = await fetch(api + "/api/history", { credentials: "include" });
+      const data = await res.json();
+      const list = document.getElementById("historyList");
+      list.innerHTML = "";
+
+      if (data.message) {
+        list.innerHTML = `<li class="italic text-gray-100">${data.message}</li>`;
+        return;
+      }
+
+      data.forEach(item => {
+        let li = document.createElement("li");
+        li.className = "glass px-4 py-3 rounded-2xl cursor-pointer hover:bg-indigo-100";
+        li.textContent = `${item.city} — AQI ${item.aqi} (${new Date(item.timestamp).toLocaleString()})`;
+        li.onclick = () => {
+          document.getElementById("city").value = item.city;
+          document.getElementById("search").click();
+        };
+        list.appendChild(li);
+      });
+    }
+
+    // -------------------------
+    // SEARCH CITY
+    // -------------------------
+    document.getElementById("search").addEventListener("click", searchCity);
+
+    async function searchCity() {
+      const city = document.getElementById("city").value.trim();
+      if (!city) return showStatus("⚠️ Please enter a city name.");
+
+      showStatus("⏳ Fetching AQI...");
+
+      const res = await fetch(api + "/api/aqi/search", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ city }),
+        credentials: "include"
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        showStatus("❌ " + data.error);
+        return;
+      }
+
+      renderData(data);
+      fetchHistory();
+    }
+
+    // -------------------------
+    // RENDER RESULT
+    // -------------------------
+    function renderData(d) {
+      document.getElementById("result").classList.remove("hidden");
+
+      const colors = {
+        "Good": "bg-green-500",
+        "Moderate": "bg-yellow-400",
+        "Unhealthy for Sensitive Groups": "bg-orange-500",
+        "Unhealthy": "bg-red-500",
+        "Very Unhealthy": "bg-purple-700",
+        "Hazardous": "bg-gray-900"
+      };
+
+      // AQI card
+      const aqiCard = document.getElementById("aqiCard");
+      aqiCard.className = `p-6 rounded-3xl text-white font-bold text-xl shadow-md ${colors[d.category]}`;
+      aqiCard.innerHTML = `
+        <div class="text-3xl">${d.city}</div>
+        <div class="text-5xl mt-2">${d.aqi}</div>
+        <div class="text-xl mt-1">${d.category}</div>
+      `;
+
+      document.getElementById("advice").textContent = d.health_advice;
+
+      // Pollutants
+      const p = d.pollutants;
+      document.getElementById("pollutants").innerHTML = `
+        ${Object.entries(p).map(([k, v]) => `
+          <div class="glass p-4 rounded-2xl text-center">
+            <span class="font-bold">${k.toUpperCase()}</span><br>
+            <span>${v ?? "N/A"}</span>
+          </div>
+        `).join("")}
+      `;
+
+      // Map
+      if (d.coordinates.lat && d.coordinates.lon) {
+        showMap(d.coordinates.lat, d.coordinates.lon, d.city);
+      }
+
+      showStatus("✅ Data updated successfully.");
+    }
+
+    // -------------------------
+    // MAP FUNCTION
+    // -------------------------
+    function showMap(lat, lon, city) {
+      document.getElementById("mapContainer").classList.remove("hidden");
+      if (!map) {
+        map = L.map("map").setView([lat, lon], 9);
+        L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png").addTo(map);
+        marker = L.marker([lat, lon]).addTo(map).bindPopup(city);
+      } else {
+        map.setView([lat, lon], 9);
+        marker.setLatLng([lat, lon]).setPopupContent(city);
+      }
+    }
+
+    // -------------------------
+    // STATUS DISPLAY
+    // -------------------------
+    function showStatus(msg) {
+      document.getElementById("status").textContent = msg;
+    }
+
+    // -------------------------
+    // LOGOUT
+    // -------------------------
+    document.getElementById("logout").addEventListener("click", async () => {
+      await fetch(api + "/api/logout", { method: "POST", credentials: "include" });
+      window.location.href = "login.html";
+    });
+
+    checkLogin();
+  </script>
+</body>
+</html>
